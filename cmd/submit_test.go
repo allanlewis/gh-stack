@@ -958,6 +958,17 @@ func TestSyncStack_AlreadyStacked_DifferentStack(t *testing.T) {
 	assert.NotContains(t, output, "up to date")
 }
 
+func stackFinderForPR(stacks []github.RemoteStack) func(int) (*github.RemoteStack, error) {
+	return func(number int) (*github.RemoteStack, error) {
+		for i := range stacks {
+			if slices.Contains(stacks[i].PRNumbers(), number) {
+				return &stacks[i], nil
+			}
+		}
+		return nil, nil
+	}
+}
+
 func TestSyncStack_AdoptsExistingRemoteStack_ExactMatch(t *testing.T) {
 	// The stack exists on GitHub but isn't recorded locally (s.ID == "").
 	// All local PRs match the remote stack exactly — adopt the ID without
@@ -972,9 +983,7 @@ func TestSyncStack_AdoptsExistingRemoteStack_ExactMatch(t *testing.T) {
 
 	var createCalled, updateCalled bool
 	mock := &github.MockClient{
-		ListStacksFn: func() ([]github.RemoteStack, error) {
-			return []github.RemoteStack{{ID: 77, Number: 77, PullRequests: []int{10, 11}}}, nil
-		},
+		FindStackForPRFn: stackFinderForPR([]github.RemoteStack{{ID: 77, Number: 77, PullRequests: []int{10, 11}}}),
 		CreateStackFn: func([]int) (*github.RemoteStack, error) {
 			createCalled = true
 			return &github.RemoteStack{ID: 0, Number: 0}, nil
@@ -1016,9 +1025,7 @@ func TestSyncStack_AdoptsExistingRemoteStack_AddsNewPR(t *testing.T) {
 	var gotStackNumber int
 	var gotNumbers []int
 	mock := &github.MockClient{
-		ListStacksFn: func() ([]github.RemoteStack, error) {
-			return []github.RemoteStack{{ID: 77, Number: 77, PullRequests: []int{10, 11}}}, nil
-		},
+		FindStackForPRFn: stackFinderForPR([]github.RemoteStack{{ID: 77, Number: 77, PullRequests: []int{10, 11}}}),
 		CreateStackFn: func([]int) (*github.RemoteStack, error) {
 			createCalled = true
 			return &github.RemoteStack{ID: 0, Number: 0}, nil
@@ -1060,9 +1067,7 @@ func TestSyncStack_RemoteStackHasExtraPRs_Refuses(t *testing.T) {
 
 	var createCalled, updateCalled bool
 	mock := &github.MockClient{
-		ListStacksFn: func() ([]github.RemoteStack, error) {
-			return []github.RemoteStack{{ID: 77, Number: 77, PullRequests: []int{10, 11, 12}}}, nil
-		},
+		FindStackForPRFn: stackFinderForPR([]github.RemoteStack{{ID: 77, Number: 77, PullRequests: []int{10, 11, 12}}}),
 		CreateStackFn: func([]int) (*github.RemoteStack, error) {
 			createCalled = true
 			return &github.RemoteStack{ID: 0, Number: 0}, nil
@@ -1099,12 +1104,10 @@ func TestSyncStack_PRsSpanMultipleRemoteStacks_Warns(t *testing.T) {
 
 	var createCalled, updateCalled bool
 	mock := &github.MockClient{
-		ListStacksFn: func() ([]github.RemoteStack, error) {
-			return []github.RemoteStack{
-				{ID: 1, Number: 1, PullRequests: []int{10}},
-				{ID: 2, Number: 2, PullRequests: []int{11}},
-			}, nil
-		},
+		FindStackForPRFn: stackFinderForPR([]github.RemoteStack{
+			{ID: 1, Number: 1, PullRequests: []int{10}},
+			{ID: 2, Number: 2, PullRequests: []int{11}},
+		}),
 		CreateStackFn: func([]int) (*github.RemoteStack, error) {
 			createCalled = true
 			return &github.RemoteStack{ID: 0, Number: 0}, nil
@@ -1141,6 +1144,9 @@ func TestSyncStack_ListStacksError_FallsThroughToCreate(t *testing.T) {
 
 	var createCalled bool
 	mock := &github.MockClient{
+		FindStackForPRFn: func(int) (*github.RemoteStack, error) {
+			return nil, fmt.Errorf("network down")
+		},
 		ListStacksFn: func() ([]github.RemoteStack, error) {
 			return nil, fmt.Errorf("network down")
 		},
@@ -1316,10 +1322,8 @@ func TestSyncStack_MergedMembership(t *testing.T) {
 			remote := &github.RemoteStack{ID: 77, Number: 7, PullRequests: tc.remotePRs}
 			var created, added []int
 			mock := &github.MockClient{
-				ListStacksFn: func() ([]github.RemoteStack, error) {
-					return []github.RemoteStack{*remote}, nil
-				},
-				GetStackFn: func(int) (*github.RemoteStack, error) { return remote, nil },
+				FindStackForPRFn: stackFinderForPR([]github.RemoteStack{*remote}),
+				GetStackFn:       func(int) (*github.RemoteStack, error) { return remote, nil },
 				CreateStackFn: func(numbers []int) (*github.RemoteStack, error) {
 					created = numbers
 					return &github.RemoteStack{ID: 88, Number: 8, PullRequests: numbers}, nil
@@ -3211,5 +3215,57 @@ func TestSubmit_BaseRetarget(t *testing.T) {
 
 			assert.ErrorIs(t, runSubmit(cfg, &submitOptions{auto: true, remote: "origin"}), tt.want)
 		})
+	}
+}
+
+func TestStacksForPRs_FallsBackToFullList(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		numbers []int
+	}{
+		{"lookup error", []int{1, 2}},
+		{"larger than one batch", make([]int, maxAPIConcurrency+1)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			want := []github.RemoteStack{{ID: 42, PullRequests: []int{1, 2}}}
+			client := &github.MockClient{
+				FindStackForPRFn: func(n int) (*github.RemoteStack, error) {
+					if n == 1 {
+						return &want[0], nil
+					}
+					if n == 2 {
+						return nil, assert.AnError
+					}
+					t.Error("large stacks should use the list endpoint directly")
+					return nil, nil
+				},
+				ListStacksFn: func() ([]github.RemoteStack, error) { return want, nil },
+			}
+			got, err := stacksForPRs(client, tc.numbers)
+			require.NoError(t, err)
+			assert.Equal(t, want, got)
+		})
+	}
+}
+
+func TestStacksForPRs_ConflictingSnapshots(t *testing.T) {
+	for _, second := range []github.RemoteStack{
+		{ID: 42, Number: 7, PullRequests: []int{10, 11}},
+		{ID: 42, Number: 7, PullRequests: []int{11, 10, 12}},
+		{ID: 42, Number: 8, PullRequests: []int{10, 11, 12}},
+	} {
+		want := []github.RemoteStack{{ID: 42, Number: 7, PullRequests: []int{10, 11, 12}}}
+		client := &github.MockClient{
+			FindStackForPRFn: func(n int) (*github.RemoteStack, error) {
+				if n == 10 {
+					return &want[0], nil
+				}
+				return &second, nil
+			},
+			ListStacksFn: func() ([]github.RemoteStack, error) { return want, nil },
+		}
+		got, err := stacksForPRs(client, []int{10, 11})
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
 	}
 }
