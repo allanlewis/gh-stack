@@ -502,6 +502,10 @@ func (s *RemoteStack) UnmarshalJSON(data []byte) error {
 	s.Open = w.Open
 	s.CreatedAt = w.CreatedAt
 	s.PRDetails = w.PullRequests
+	if w.PullRequests == nil {
+		s.PullRequests = nil
+		return nil
+	}
 	s.PullRequests = make([]int, len(w.PullRequests))
 	for i, p := range w.PullRequests {
 		s.PullRequests[i] = p.Number
@@ -510,7 +514,7 @@ func (s *RemoteStack) UnmarshalJSON(data []byte) error {
 }
 
 // PRNumbers returns the ordered pull request numbers in the stack, from bottom
-// to top.
+// to top. A nil slice means GitHub omitted membership or returned null.
 func (s *RemoteStack) PRNumbers() []int {
 	return s.PullRequests
 }

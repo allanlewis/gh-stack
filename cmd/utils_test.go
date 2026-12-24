@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -1693,6 +1694,46 @@ func TestSyncStackPRs_RemoteStack_UsesStackAPI(t *testing.T) {
 	require.NotNil(t, s.Branches[1].PullRequest)
 	assert.Equal(t, 11, s.Branches[1].PullRequest.Number)
 	assert.True(t, s.Branches[1].PullRequest.Merged)
+}
+
+func TestSyncStackPRs_RemoteStack_DecodedMembership(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		response  string
+		wantLists int
+		wantPR    bool
+	}{
+		{"omitted", `{"id":100}`, 1, true},
+		{"null", `{"id":100,"pull_requests":null}`, 1, true},
+		{"empty", `{"id":100,"pull_requests":[]}`, 0, false},
+		{"populated", `{"id":100,"pull_requests":[{"number":10}]}`, 0, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			remote := github.RemoteStack{PullRequests: []int{99}}
+			require.NoError(t, json.Unmarshal([]byte(tc.response), &remote))
+			s := &stack.Stack{ID: "100", Branches: []stack.BranchRef{{Branch: "b1"}}}
+			lists := 0
+			client := &github.MockClient{
+				ListStacksFn: func() ([]github.RemoteStack, error) {
+					lists++
+					return []github.RemoteStack{{ID: 100, PullRequests: []int{10}}}, nil
+				},
+				FindPRByNumberFn: func(number int) (*github.PullRequest, error) {
+					return &github.PullRequest{Number: number, HeadRefName: "b1", State: "OPEN"}, nil
+				},
+			}
+
+			_, ok := syncStackPRsFromRemote(client, s, &remote)
+			require.True(t, ok)
+			assert.Equal(t, tc.wantLists, lists)
+			if tc.wantPR {
+				require.NotNil(t, s.Branches[0].PullRequest)
+				assert.Equal(t, 10, s.Branches[0].PullRequest.Number)
+			} else {
+				assert.Nil(t, s.Branches[0].PullRequest)
+			}
+		})
+	}
 }
 
 func TestSyncStackPRs_BackfillsStackNumber(t *testing.T) {
