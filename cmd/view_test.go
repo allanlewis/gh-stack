@@ -640,8 +640,20 @@ func TestView_BaseRetarget(t *testing.T) {
 			require.NoError(t, err)
 			cfg, outR, errR := config.NewTestConfig()
 			cfg.GitHubClientOverride = repo.client
+			getStack := repo.client.GetStackFn
+			getCalls := 0
+			repo.client.GetStackFn = func(number int) (*github.RemoteStack, error) {
+				getCalls++
+				assert.Equal(t, 9, number)
+				return getStack(number)
+			}
+			repo.client.ListStacksFn = func() ([]github.RemoteStack, error) {
+				t.Fatal("view should reuse the tracked stack response")
+				return nil, nil
+			}
 
 			require.NoError(t, runView(cfg, &viewOptions{asJSON: true}))
+			assert.Equal(t, 1, getCalls)
 			out, diagnostics := commandOutput(t, cfg, outR, errR)
 			var data viewJSONOutput
 			require.NoError(t, json.Unmarshal([]byte(out), &data))

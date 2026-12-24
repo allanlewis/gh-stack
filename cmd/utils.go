@@ -534,6 +534,10 @@ func resolveStack(sf *stack.StackFile, branch string, cfg *config.Config) (*stac
 //
 // API calls for different branches are made concurrently to reduce latency.
 func syncStackPRs(cfg *config.Config, s *stack.Stack) map[string]*github.PRDetails {
+	return syncStackPRsWithRemote(cfg, s, nil)
+}
+
+func syncStackPRsWithRemote(cfg *config.Config, s *stack.Stack, remote *github.RemoteStack) map[string]*github.PRDetails {
 	client, err := cfg.GitHubClient()
 	if err != nil {
 		return nil
@@ -541,7 +545,7 @@ func syncStackPRs(cfg *config.Config, s *stack.Stack) map[string]*github.PRDetai
 
 	// When the stack has a remote ID, the stack API is the source of truth.
 	if s.ID != "" {
-		if details, ok := syncStackPRsFromRemote(client, s); ok {
+		if details, ok := syncStackPRsFromRemote(client, s, remote); ok {
 			return details
 		}
 	}
@@ -783,26 +787,27 @@ func enrichPRContent(client github.ClientOps, details map[string]*github.PRDetai
 // stack's PR list is the source of truth — PRs stay associated even if
 // closed. Returns the PRDetails map and true if sync succeeded, or nil and
 // false if we should fall back to local discovery.
-func syncStackPRsFromRemote(client github.ClientOps, s *stack.Stack) (map[string]*github.PRDetails, bool) {
-	stacks, err := client.ListStacks()
-	if err != nil {
-		return nil, false
-	}
-
-	// Find our stack in the remote list.
-	var remotePRNumbers []int
-	for _, rs := range stacks {
-		if strconv.Itoa(rs.ID) == s.ID {
-			remotePRNumbers = rs.PRNumbers()
-			// Backfill the human-facing stack number for stack files created
-			// before it was tracked, so callers (view, submit TUI) can display
-			// it. Persisted by whichever command later saves the stack file.
-			if s.Number == 0 {
-				s.Number = rs.Number
+func syncStackPRsFromRemote(client github.ClientOps, s *stack.Stack, remote *github.RemoteStack) (map[string]*github.PRDetails, bool) {
+	if remote == nil || strconv.Itoa(remote.ID) != s.ID || remote.PRNumbers() == nil {
+		stacks, err := client.ListStacks()
+		if err != nil {
+			return nil, false
+		}
+		remote = nil
+		for i := range stacks {
+			if strconv.Itoa(stacks[i].ID) == s.ID {
+				remote = &stacks[i]
+				break
 			}
-			break
 		}
 	}
+	if remote == nil {
+		return nil, false
+	}
+	if s.Number == 0 {
+		s.Number = remote.Number
+	}
+	remotePRNumbers := remote.PRNumbers()
 	if remotePRNumbers == nil {
 		return nil, false
 	}
@@ -1137,23 +1142,35 @@ func normalizeStackTrunk(cfg *config.Config, s *stack.Stack, remote string) erro
 // if the base is unchanged. GitHub retargets a stack when its base branch is
 // deleted but does not rebase the stack's branches.
 func retargetedBase(cfg *config.Config, s *stack.Stack, remote string) (string, error) {
-	if s.ID == "" {
-		return "", nil
-	}
-	client, err := cfg.GitHubClient()
+	rs, err := fetchTrackedStack(cfg, s)
 	if err != nil {
 		return "", err
 	}
+	return retargetedBaseFromStack(cfg, s, remote, rs)
+}
+
+func fetchTrackedStack(cfg *config.Config, s *stack.Stack) (*github.RemoteStack, error) {
+	if s.ID == "" {
+		return nil, nil
+	}
+	client, err := cfg.GitHubClient()
+	if err != nil {
+		return nil, err
+	}
 	number, err := ensureStackNumber(client, s)
 	if err != nil || number == 0 {
-		return "", err
+		return nil, err
 	}
 	rs, err := client.GetStack(number)
 	if isNotFound(err) {
-		return "", nil
+		return nil, nil
 	}
-	if err != nil || rs == nil || rs.Base.Ref == "" {
-		return "", err
+	return rs, err
+}
+
+func retargetedBaseFromStack(cfg *config.Config, s *stack.Stack, remote string, rs *github.RemoteStack) (string, error) {
+	if rs == nil || rs.Base.Ref == "" {
+		return "", nil
 	}
 	trunk, err := normalizeTrunkBranch(s.Trunk.Branch, remote)
 	if err != nil || rs.Base.Ref == trunk {
