@@ -485,3 +485,50 @@ func TestPush_BaseRetarget(t *testing.T) {
 
 	assert.ErrorIs(t, runPush(cfg, &pushOptions{remote: "origin"}), ErrSilent)
 }
+
+func TestPush_UsesCheckedStackForQueueState(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		id        int
+		wantLists int
+	}{
+		{"matching stack", 9, 0},
+		{"stale number", 7, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			writeStackFile(t, dir, stack.Stack{
+				ID: "9", Number: 42, Trunk: stack.BranchRef{Branch: "main"},
+				Branches: []stack.BranchRef{{Branch: "b1"}, {Branch: "b2"}},
+			})
+			var pushed []string
+			mock := newPushMock(dir, "b1")
+			mock.PushFn = func(_ string, branches []string, _, _ bool) error {
+				pushed = branches
+				return nil
+			}
+			restore := git.SetOps(mock)
+			defer restore()
+			cfg, _, _ := config.NewTestConfig()
+			gets, lists := 0, 0
+			cfg.GitHubClientOverride = &github.MockClient{
+				GetStackFn: func(number int) (*github.RemoteStack, error) {
+					gets++
+					assert.Equal(t, 42, number)
+					return &github.RemoteStack{ID: tc.id, PullRequests: []int{11}}, nil
+				},
+				ListStacksFn: func() ([]github.RemoteStack, error) {
+					lists++
+					return []github.RemoteStack{{ID: 9, PullRequests: []int{11}}}, nil
+				},
+				FindPRByNumberFn: func(n int) (*github.PullRequest, error) {
+					return &github.PullRequest{Number: n, HeadRefName: "b1", MergeQueueEntry: &github.MergeQueueEntry{ID: "queued"}}, nil
+				},
+			}
+			require.NoError(t, runPush(cfg, &pushOptions{remote: "origin"}))
+			assert.Equal(t, 1, gets)
+			assert.Equal(t, tc.wantLists, lists)
+			assert.Equal(t, []string{"b2"}, pushed)
+		})
+	}
+}

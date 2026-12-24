@@ -788,21 +788,13 @@ func enrichPRContent(client github.ClientOps, details map[string]*github.PRDetai
 // closed. Returns the PRDetails map and true if sync succeeded, or nil and
 // false if we should fall back to local discovery.
 func syncStackPRsFromRemote(client github.ClientOps, s *stack.Stack, remote *github.RemoteStack) (map[string]*github.PRDetails, bool) {
+	// Older catalogs may lack a number, or the saved number may be stale.
 	if remote == nil || strconv.Itoa(remote.ID) != s.ID || remote.PRNumbers() == nil {
-		stacks, err := client.ListStacks()
-		if err != nil {
+		var err error
+		remote, err = remoteStackByID(client, s.ID)
+		if err != nil || remote == nil {
 			return nil, false
 		}
-		remote = nil
-		for i := range stacks {
-			if strconv.Itoa(stacks[i].ID) == s.ID {
-				remote = &stacks[i]
-				break
-			}
-		}
-	}
-	if remote == nil {
-		return nil, false
 	}
 	if s.Number == 0 {
 		s.Number = remote.Number
@@ -1183,16 +1175,26 @@ func retargetedBaseFromStack(cfg *config.Config, s *stack.Stack, remote string, 
 // requireCurrentBase stops publishing a stack that GitHub retargeted until it
 // has been rebased onto its new base.
 func requireCurrentBase(cfg *config.Config, s *stack.Stack, remote string) error {
-	newBase, err := retargetedBase(cfg, s, remote)
+	_, err := stackForPublish(cfg, s, remote)
+	return err
+}
+
+func stackForPublish(cfg *config.Config, s *stack.Stack, remote string) (*github.RemoteStack, error) {
+	rs, err := fetchTrackedStack(cfg, s)
 	if err != nil {
 		cfg.Errorf("failed to read the stack's base on GitHub: %v", err)
-		return ErrAPIFailure
+		return nil, ErrAPIFailure
+	}
+	newBase, err := retargetedBaseFromStack(cfg, s, remote, rs)
+	if err != nil {
+		cfg.Errorf("failed to read the stack's base on GitHub: %v", err)
+		return nil, ErrAPIFailure
 	}
 	if newBase != "" {
 		cfg.Errorf("run `%s` to rebase the stack onto %s before publishing", cfg.ColorAccent("gh stack sync"), newBase)
-		return ErrSilent
+		return nil, ErrSilent
 	}
-	return nil
+	return rs, nil
 }
 
 // retargetCutoff returns the old base commit for rebasing the bottom branch
