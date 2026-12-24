@@ -86,11 +86,12 @@ func runPush(cfg *config.Config, opts *pushOptions) error {
 		}
 		return ErrSilent
 	}
-	if err := requireCurrentBase(cfg, s, remote); err != nil {
+	remoteStack, err := stackForPublish(cfg, s, remote)
+	if err != nil {
 		return err
 	}
 	// Sync PR state to detect merged/queued PRs before pushing.
-	_ = syncStackPRs(cfg, s)
+	syncStackPRsWithRemote(cfg, s, remoteStack)
 
 	merged := s.MergedBranches()
 	if len(merged) > 0 {
