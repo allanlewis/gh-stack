@@ -162,8 +162,15 @@ func runSync(cfg *config.Config, opts *syncOptions) error {
 	if cb, cbErr := git.CurrentBranch(); cbErr == nil {
 		currentBranch = cb
 	}
-	prDetails := syncStackPRs(cfg, s)
-	newBase, err := retargetedBase(cfg, s, remote)
+	// Reconciliation can replace the local stack. Read its current membership
+	// and base together before deciding which branches to rebase and push.
+	remoteStack, err := fetchTrackedStack(cfg, s)
+	if err != nil {
+		cfg.Errorf("failed to read the stack's base on GitHub: %v", err)
+		return ErrAPIFailure
+	}
+	prDetails := syncStackPRsWithRemote(cfg, s, remoteStack)
+	newBase, err := retargetedBaseFromStack(cfg, s, remote, remoteStack)
 	if err != nil {
 		cfg.Errorf("failed to read the stack's base on GitHub: %v", err)
 		return ErrAPIFailure
@@ -339,7 +346,7 @@ func runSync(cfg *config.Config, opts *syncOptions) error {
 	// --- Step 5: Sync PR state ---
 	cfg.Printf("")
 	cfg.Printf("Syncing PRs ...")
-	_ = syncStackPRs(cfg, s)
+	refreshTrackedPRs(cfg, s)
 
 	// Report PR status for each branch
 	for _, b := range s.Branches {
