@@ -515,6 +515,12 @@ func (s *RemoteStack) PRNumbers() []int {
 	return s.PullRequests
 }
 
+// CheckStacksAvailable probes the stacks endpoint without walking the repository.
+func (c *Client) CheckStacksAvailable() error {
+	var page []RemoteStack
+	return c.rest.Get(fmt.Sprintf("repos/%s/%s/stacks?per_page=1", c.owner, c.repo), &page)
+}
+
 // ListStacks returns all stacks in the repository, ordered by stack number
 // (descending). Returns an empty slice if no stacks exist. A 404 response
 // indicates stacked PRs are not enabled for this repository.
