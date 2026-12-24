@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/cli/go-gh/v2/pkg/api"
@@ -906,6 +907,39 @@ func stackPRNumbers(s *stack.Stack, remote *github.RemoteStack) []int {
 	return numbers
 }
 
+// stacksForPRs limits discovery to the submitted PRs when the lookups fit
+// in one batch. Keep pagination for larger sets and incomplete responses.
+func stacksForPRs(client github.ClientOps, numbers []int) ([]github.RemoteStack, error) {
+	if len(numbers) > maxAPIConcurrency {
+		return client.ListStacks()
+	}
+
+	matches := make([]*github.RemoteStack, len(numbers))
+	errs := make([]error, len(numbers))
+	var wg sync.WaitGroup
+	for i, number := range numbers {
+		wg.Go(func() {
+			matches[i], errs[i] = client.FindStackForPR(number)
+		})
+	}
+	wg.Wait()
+
+	var stacks []github.RemoteStack
+	for i, match := range matches {
+		if errs[i] != nil {
+			return client.ListStacks()
+		}
+		if match == nil {
+			continue
+		}
+		if !slices.Contains(match.PRNumbers(), numbers[i]) {
+			return client.ListStacks()
+		}
+		stacks = append(stacks, *match)
+	}
+	return stacks, nil
+}
+
 // reconcileUntrackedStack reconciles a locally untracked stack (s.ID == "")
 // with the stacks that already exist on GitHub. The PRs in s may already belong
 // to a remote stack created from the web UI or another clone; in that case we
@@ -915,7 +949,7 @@ func stackPRNumbers(s *stack.Stack, remote *github.RemoteStack) []int {
 // partially-formed one. It returns true when the remote stack object now
 // reflects the local stack.
 func reconcileUntrackedStack(cfg *config.Config, client github.ClientOps, s *stack.Stack, prNumbers []int) bool {
-	stacks, err := client.ListStacks()
+	stacks, err := stacksForPRs(client, prNumbers)
 	if err != nil {
 		// Couldn't inspect remote state — fall back to the create path, which
 		// reports its own errors (handleCreate422 covers "already stacked").
