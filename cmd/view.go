@@ -75,7 +75,8 @@ func runView(cfg *config.Config, opts *viewOptions) error {
 	sf := result.StackFile
 	s := result.Stack
 	currentBranch := result.CurrentBranch
-	warnRetargeted(cfg, s)
+	remoteStack, _ := fetchTrackedStack(cfg, s)
+	warnRetargeted(cfg, s, remoteStack)
 
 	// Show loading indicator for interactive TUI mode.
 	showingLoader := false
@@ -85,7 +86,7 @@ func runView(cfg *config.Config, opts *viewOptions) error {
 	}
 
 	// Sync PR state and save (best-effort).
-	prDetails := syncStackPRs(cfg, s)
+	prDetails := syncStackPRsWithRemote(cfg, s, remoteStack)
 	stack.SaveNonBlocking(gitDir, sf)
 
 	if showingLoader {
@@ -131,17 +132,18 @@ func runViewJSON(cfg *config.Config) error {
 	}
 	s := stacks[0]
 
-	retargeted := warnRetargeted(cfg, s)
-	syncStackPRs(cfg, s)
+	remoteStack, _ := fetchTrackedStack(cfg, s)
+	retargeted := warnRetargeted(cfg, s, remoteStack)
+	syncStackPRsWithRemote(cfg, s, remoteStack)
 	stack.SaveNonBlocking(gitDir, sf)
 
 	return viewJSON(cfg, s, currentBranch, retargeted)
 }
 
 // warnRetargeted reports a GitHub retarget that has not been rebased onto yet.
-func warnRetargeted(cfg *config.Config, s *stack.Stack) bool {
+func warnRetargeted(cfg *config.Config, s *stack.Stack, remoteStack *ghapi.RemoteStack) bool {
 	remote, _ := git.ResolveRemote(s.Trunk.Branch)
-	newBase, _ := retargetedBase(cfg, s, remote)
+	newBase, _ := retargetedBaseFromStack(cfg, s, remote, remoteStack)
 	if newBase != "" {
 		cfg.Printf("  Run `%s` to rebase the stack onto %s", cfg.ColorAccent("gh stack sync"), newBase)
 	}
