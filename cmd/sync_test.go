@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/cli/go-gh/v2/pkg/api"
@@ -1802,11 +1803,18 @@ func TestSync_CreatesRemoteStackWhenPRsExist(t *testing.T) {
 	writeStackFile(t, tmpDir, s)
 
 	var createdWith []int
-	var listCalls int
+	var mu sync.Mutex
+	var checked []int
 	ghMock := &github.MockClient{
 		FindPRForBranchFn: openPRFinder(map[string]int{"b1": 101, "b2": 102}),
+		FindStackForPRFn: func(number int) (*github.RemoteStack, error) {
+			mu.Lock()
+			defer mu.Unlock()
+			checked = append(checked, number)
+			return nil, nil
+		},
 		ListStacksFn: func() ([]github.RemoteStack, error) {
-			listCalls++
+			t.Fatal("small stacks should use filtered lookups")
 			return nil, nil
 		},
 		CreateStackFn: func(prNumbers []int) (*github.RemoteStack, error) {
@@ -1822,7 +1830,7 @@ func TestSync_CreatesRemoteStackWhenPRsExist(t *testing.T) {
 	output := runSyncWithGitHub(t, newSyncMockNoRebase(tmpDir, "b1"), ghMock)
 
 	assert.Equal(t, []int{101, 102}, createdWith, "should create the stack from both PR numbers")
-	assert.Equal(t, 1, listCalls, "should issue exactly one ListStacks on the create path (no redundant round-trip)")
+	assert.ElementsMatch(t, []int{101, 102}, checked)
 	assert.Contains(t, output, "Stack created on GitHub with 2 PRs")
 	assert.Contains(t, output, "\x1b]8;;https://github.com/o/r/stack/7\x1b\\#7\x1b]8;;\x1b\\")
 	assert.Contains(t, output, "Stack synced")
@@ -1849,9 +1857,7 @@ func TestSync_AdoptsExistingEqualRemoteStack(t *testing.T) {
 
 	ghMock := &github.MockClient{
 		FindPRForBranchFn: openPRFinder(map[string]int{"b1": 101, "b2": 102}),
-		ListStacksFn: func() ([]github.RemoteStack, error) {
-			return []github.RemoteStack{{ID: 9, Number: 9, PullRequests: []int{101, 102}}}, nil
-		},
+		FindStackForPRFn:  stackFinderForPR([]github.RemoteStack{{ID: 9, Number: 9, PullRequests: []int{101, 102}}}),
 		CreateStackFn: func([]int) (*github.RemoteStack, error) {
 			t.Fatal("CreateStack should not be called when the remote stack matches")
 			return nil, nil
@@ -1889,9 +1895,7 @@ func TestSync_UpdatesPartialRemoteStack(t *testing.T) {
 	var addedWith []int
 	ghMock := &github.MockClient{
 		FindPRForBranchFn: openPRFinder(map[string]int{"b1": 101, "b2": 102, "b3": 103}),
-		ListStacksFn: func() ([]github.RemoteStack, error) {
-			return []github.RemoteStack{{ID: 9, Number: 9, PullRequests: []int{101, 102}}}, nil
-		},
+		FindStackForPRFn:  stackFinderForPR([]github.RemoteStack{{ID: 9, Number: 9, PullRequests: []int{101, 102}}}),
 		CreateStackFn: func([]int) (*github.RemoteStack, error) {
 			t.Fatal("CreateStack should not be called when a matching stack exists")
 			return nil, nil
@@ -1991,12 +1995,10 @@ func TestSync_PRsSpanMultipleStacks_BranchesSynced(t *testing.T) {
 	var createCalled, updateCalled bool
 	ghMock := &github.MockClient{
 		FindPRForBranchFn: openPRFinder(map[string]int{"b1": 101, "b2": 102}),
-		ListStacksFn: func() ([]github.RemoteStack, error) {
-			return []github.RemoteStack{
-				{ID: 9, Number: 9, PullRequests: []int{101}},
-				{ID: 10, Number: 10, PullRequests: []int{102}},
-			}, nil
-		},
+		FindStackForPRFn: stackFinderForPR([]github.RemoteStack{
+			{ID: 9, Number: 9, PullRequests: []int{101}},
+			{ID: 10, Number: 10, PullRequests: []int{102}},
+		}),
 		CreateStackFn: func([]int) (*github.RemoteStack, error) { createCalled = true; return nil, nil },
 		AddToStackFn:  func(int, []int) (*github.RemoteStack, error) { updateCalled = true; return nil, nil },
 	}
