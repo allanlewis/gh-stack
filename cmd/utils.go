@@ -2134,28 +2134,21 @@ func reconcileRemoteStack(cfg *config.Config, sf *stack.StackFile, s *stack.Stac
 		return res, nil
 	}
 
-	stacks, err := client.ListStacks()
-	if err != nil {
-		// Covers 404 (stacked PRs unavailable) and transient API errors.
-		return res, nil
+	var tracked *github.RemoteStack
+	if s.Number != 0 {
+		tracked, err = client.GetStack(s.Number)
 	}
-
-	var remotePRNumbers []int
-	found := false
-	for _, rs := range stacks {
-		if strconv.Itoa(rs.ID) == s.ID {
-			remotePRNumbers = rs.PRNumbers()
-			found = true
-			break
+	if err != nil || tracked == nil || strconv.Itoa(tracked.ID) != s.ID || tracked.PRNumbers() == nil {
+		tracked, err = remoteStackByID(client, s.ID)
+		if err != nil || tracked == nil {
+			return res, nil
+		}
+		if s.Number == 0 {
+			s.Number = tracked.Number
 		}
 	}
-	if !found {
-		// The remote stack was deleted; the existing updateStack 404 → recreate
-		// path in syncStack handles this.
-		return res, nil
-	}
 
-	prs, err := fetchStackPRDetails(client, remotePRNumbers)
+	prs, err := fetchStackPRDetails(client, tracked.PRNumbers())
 	if err != nil {
 		return res, nil
 	}

@@ -2260,7 +2260,7 @@ func TestSync_Divergent_UseRemote_DirtyCheckErrorAborts(t *testing.T) {
 // branches are pulled and no divergence is reported.
 func TestSync_RemoteInSync_NoPull(t *testing.T) {
 	s := stack.Stack{
-		ID:    "9",
+		ID: "9", Number: 9,
 		Trunk: stack.BranchRef{Branch: "main"},
 		Branches: []stack.BranchRef{
 			{Branch: "b1", PullRequest: &stack.PullRequestRef{Number: 101}},
@@ -2274,11 +2274,14 @@ func TestSync_RemoteInSync_NoPull(t *testing.T) {
 	mock := newSyncMockNoRebase(tmpDir, "b1")
 	mock.CreateBranchFn = func(name, base string) error { created = append(created, name); return nil }
 
+	gets := 0
 	ghMock := &github.MockClient{
 		ListStacksFn: func() ([]github.RemoteStack, error) {
-			return []github.RemoteStack{{ID: 9, Number: 9, PullRequests: []int{101, 102}}}, nil
+			t.Fatal("sync should look up a tracked stack by number")
+			return nil, nil
 		},
 		GetStackFn: func(stackNumber int) (*github.RemoteStack, error) {
+			gets++
 			assert.Equal(t, 9, stackNumber)
 			return &github.RemoteStack{ID: 9, Number: 9, PullRequests: []int{101, 102}}, nil
 		},
@@ -2288,6 +2291,7 @@ func TestSync_RemoteInSync_NoPull(t *testing.T) {
 	output, err := runSyncCfg(t, mock, func(cfg *config.Config) { cfg.GitHubClientOverride = ghMock })
 	require.NoError(t, err)
 
+	assert.Equal(t, 4, gets, "reconcile, check the base, refresh after push, and compute the stack update")
 	assert.Empty(t, created, "no branches should be pulled when in sync")
 	assert.NotContains(t, output, "Pulling")
 	assert.NotContains(t, output, "diverged")
