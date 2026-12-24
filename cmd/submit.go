@@ -150,9 +150,6 @@ func runSubmit(cfg *config.Config, opts *submitOptions) error {
 		}
 	}
 
-	// Sync PR state to detect merged/queued PRs before pushing.
-	prDetails := syncStackPRs(cfg, s)
-
 	// Resolve remote for pushing
 	remote, err := pickRemote(cfg, currentBranch, opts.remote)
 	if err != nil {
@@ -161,9 +158,12 @@ func runSubmit(cfg *config.Config, opts *submitOptions) error {
 		}
 		return ErrSilent
 	}
-	if err := requireCurrentBase(cfg, s, remote); err != nil {
+	remoteStack, err := stackForPublish(cfg, s, remote)
+	if err != nil {
 		return err
 	}
+	// Sync PR state to detect merged/queued PRs before pushing.
+	prDetails := syncStackPRsWithRemote(cfg, s, remoteStack)
 	merged := s.MergedBranches()
 	if len(merged) > 0 {
 		cfg.Printf("Skipping %d merged %s", len(merged), plural(len(merged), "branch", "branches"))
@@ -288,7 +288,7 @@ func runSubmit(cfg *config.Config, opts *submitOptions) error {
 
 	// Update base commit hashes and sync PR state
 	updateBaseSHAs(s)
-	_ = syncStackPRs(cfg, s)
+	refreshTrackedPRs(cfg, s)
 	for _, b := range s.Branches {
 		if number, submitted := submittedPRs[b.Branch]; submitted &&
 			(b.PullRequest == nil || b.PullRequest.Number != number) {
