@@ -183,7 +183,7 @@ func continueWorktreeRebase(cfg *config.Config, dir string, state *rebaseState) 
 		return err
 	}
 	ctx := state.Worktrees
-	_ = syncStackPRs(cfg, s)
+	refreshTrackedPRs(cfg, s)
 	if state.Phase != "complete" {
 		remainingStart := state.CurrentBranchIndex
 		if ctx.Pending != "" {
@@ -333,7 +333,7 @@ func finishWorktreeRebase(cfg *config.Config, dir string, state *rebaseState, sf
 		}
 		return ErrSilent
 	}
-	_ = syncStackPRs(cfg, s)
+	refreshTrackedPRs(cfg, s)
 	return publishCompletedRebase(cfg, dir, state, sf, s)
 }
 
