@@ -1636,8 +1636,8 @@ func TestSubmit_PreflightCheck_404_BailsOut(t *testing.T) {
 	// Non-interactive config — should bail out immediately.
 	cfg, _, errR := config.NewTestConfig()
 	cfg.GitHubClientOverride = &github.MockClient{
-		ListStacksFn: func() ([]github.RemoteStack, error) {
-			return nil, &api.HTTPError{StatusCode: 404, Message: "Not Found"}
+		CheckStacksAvailableFn: func() error {
+			return &api.HTTPError{StatusCode: 404, Message: "Not Found"}
 		},
 	}
 
@@ -1689,8 +1689,8 @@ func TestSubmit_PreflightCheck_404_Interactive_UserDeclinesAborts(t *testing.T) 
 	cfg.In = inR
 	cfg.ForceInteractive = true
 	cfg.GitHubClientOverride = &github.MockClient{
-		ListStacksFn: func() ([]github.RemoteStack, error) {
-			return nil, &api.HTTPError{StatusCode: 404, Message: "Not Found"}
+		CheckStacksAvailableFn: func() error {
+			return &api.HTTPError{StatusCode: 404, Message: "Not Found"}
 		},
 	}
 
@@ -1774,10 +1774,8 @@ func TestSubmit_PreflightCheck_EmptyList_Proceeds(t *testing.T) {
 
 	cfg, _, errR := config.NewTestConfig()
 	cfg.GitHubClientOverride = &github.MockClient{
-		ListStacksFn: func() ([]github.RemoteStack, error) {
-			return []github.RemoteStack{}, nil
-		},
-		FindPRForBranchFn: func(string) (*github.PullRequest, error) { return nil, nil },
+		CheckStacksAvailableFn: func() error { return nil },
+		FindPRForBranchFn:      func(string) (*github.PullRequest, error) { return nil, nil },
 		CreatePRFn: func(base, head, title, body string, draft bool) (*github.PullRequest, error) {
 			return &github.PullRequest{Number: 1, ID: "PR_1", URL: "https://github.com/o/r/pull/1"}, nil
 		},
@@ -1794,7 +1792,7 @@ func TestSubmit_PreflightCheck_EmptyList_Proceeds(t *testing.T) {
 	_, _ = io.ReadAll(errR)
 
 	assert.NoError(t, err)
-	assert.True(t, pushed, "should proceed with push when ListStacks succeeds")
+	assert.True(t, pushed, "should proceed with push when the stacks endpoint is available")
 }
 
 func TestSubmit_PreflightCheck_SkippedWhenStackIDSet(t *testing.T) {
@@ -1819,6 +1817,10 @@ func TestSubmit_PreflightCheck_SkippedWhenStackIDSet(t *testing.T) {
 
 	cfg, _, errR := config.NewTestConfig()
 	cfg.GitHubClientOverride = &github.MockClient{
+		CheckStacksAvailableFn: func() error {
+			t.Fatal("tracked stacks should skip the availability check")
+			return nil
+		},
 		ListStacksFn: func() ([]github.RemoteStack, error) {
 			listStacksCallCount++
 			return []github.RemoteStack{{ID: 42, Number: 42, PullRequests: []int{10, 11}}}, nil
