@@ -935,6 +935,12 @@ func stacksForPRs(client github.ClientOps, numbers []int) ([]github.RemoteStack,
 		if !slices.Contains(match.PRNumbers(), numbers[i]) {
 			return client.ListStacks()
 		}
+		for _, previous := range stacks {
+			if previous.ID == match.ID && (previous.Number != match.Number ||
+				!slices.Equal(previous.PRNumbers(), match.PRNumbers())) {
+				return client.ListStacks()
+			}
+		}
 		stacks = append(stacks, *match)
 	}
 	return stacks, nil

@@ -3247,3 +3247,25 @@ func TestStacksForPRs_FallsBackToFullList(t *testing.T) {
 		})
 	}
 }
+
+func TestStacksForPRs_ConflictingSnapshots(t *testing.T) {
+	for _, second := range []github.RemoteStack{
+		{ID: 42, Number: 7, PullRequests: []int{10, 11}},
+		{ID: 42, Number: 7, PullRequests: []int{11, 10, 12}},
+		{ID: 42, Number: 8, PullRequests: []int{10, 11, 12}},
+	} {
+		want := []github.RemoteStack{{ID: 42, Number: 7, PullRequests: []int{10, 11, 12}}}
+		client := &github.MockClient{
+			FindStackForPRFn: func(n int) (*github.RemoteStack, error) {
+				if n == 10 {
+					return &want[0], nil
+				}
+				return &second, nil
+			},
+			ListStacksFn: func() ([]github.RemoteStack, error) { return want, nil },
+		}
+		got, err := stacksForPRs(client, []int{10, 11})
+		require.NoError(t, err)
+		assert.Equal(t, want, got)
+	}
+}
