@@ -126,7 +126,7 @@ func runSubmit(cfg *config.Config, opts *submitOptions) error {
 	// Verify that the repository has stacked PRs enabled.
 	stacksAvailable := s.ID != ""
 	if !stacksAvailable {
-		if _, err := client.ListStacks(); err != nil {
+		if err := client.CheckStacksAvailable(); err != nil {
 			warnStacksUnavailable(cfg)
 			if cfg.IsInteractive() {
 				p := prompter.New(cfg.In, cfg.Out, cfg.Err)

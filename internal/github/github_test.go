@@ -223,6 +223,27 @@ func TestRemoteStack_UnmarshalJSON_EmptyPRs(t *testing.T) {
 	assert.Empty(t, s.PRDetails)
 }
 
+func TestCheckStacksAvailable(t *testing.T) {
+	requests := 0
+	transport := roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requests++
+		require.Equal(t, 1, requests)
+		assert.Equal(t, "/repos/o/r/stacks", r.URL.Path)
+		assert.Equal(t, "1", r.URL.Query().Get("per_page"))
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Body:       io.NopCloser(bytes.NewBufferString(`[{"id":1}]`)),
+			Header:     http.Header{"Content-Type": []string{"application/json"}},
+			Request:    r,
+		}, nil
+	})
+	rest, err := api.NewRESTClient(api.ClientOptions{Host: "github.com", AuthToken: "x", Transport: transport})
+	require.NoError(t, err)
+	client := &Client{rest: rest, owner: "o", repo: "r"}
+	require.NoError(t, client.CheckStacksAvailable())
+	assert.Equal(t, 1, requests)
+}
+
 func TestListStacks_Paginates(t *testing.T) {
 	firstPage := make([]RemoteStack, 100)
 	for i := range firstPage {
