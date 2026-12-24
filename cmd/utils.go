@@ -537,6 +537,12 @@ func syncStackPRs(cfg *config.Config, s *stack.Stack) map[string]*github.PRDetai
 	return syncStackPRsWithRemote(cfg, s, nil)
 }
 
+// refreshTrackedPRs reads fresh membership after an operation or a pause.
+func refreshTrackedPRs(cfg *config.Config, s *stack.Stack) {
+	remote, _ := fetchTrackedStack(cfg, s)
+	syncStackPRsWithRemote(cfg, s, remote)
+}
+
 func syncStackPRsWithRemote(cfg *config.Config, s *stack.Stack, remote *github.RemoteStack) map[string]*github.PRDetails {
 	client, err := cfg.GitHubClient()
 	if err != nil {
