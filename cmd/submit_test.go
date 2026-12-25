@@ -1811,7 +1811,8 @@ func TestSubmit_PreflightCheck_SkippedWhenStackIDSet(t *testing.T) {
 	tmpDir := t.TempDir()
 	writeStackFile(t, tmpDir, s)
 
-	listStacksCallCount := 0
+	appended := false
+	getCalls := 0
 	mock := newSubmitMock(tmpDir, "b1")
 	mock.PushFn = func(string, []string, bool, bool) error { return nil }
 	restore := git.SetOps(mock)
@@ -1820,25 +1821,33 @@ func TestSubmit_PreflightCheck_SkippedWhenStackIDSet(t *testing.T) {
 	cfg, _, errR := config.NewTestConfig()
 	cfg.GitHubClientOverride = &github.MockClient{
 		ListStacksFn: func() ([]github.RemoteStack, error) {
-			listStacksCallCount++
-			return []github.RemoteStack{{ID: 42, Number: 42, PullRequests: []int{10, 11}}}, nil
+			t.Fatal("submit should use the known stack number for both PR refreshes")
+			return nil, nil
 		},
 		FindPRByNumberFn: func(number int) (*github.PullRequest, error) {
 			switch number {
 			case 10:
 				return &github.PullRequest{Number: 10, URL: "https://github.com/o/r/pull/10", HeadRefName: "b1", State: "OPEN"}, nil
 			case 11:
+				if getCalls == 3 {
+					return &github.PullRequest{Number: 11, HeadRefName: "b2", State: "MERGED", Merged: true, URL: "https://github.com/o/r/pull/11"}, nil
+				}
 				return &github.PullRequest{Number: 11, URL: "https://github.com/o/r/pull/11", HeadRefName: "b2", State: "OPEN"}, nil
 			}
 			return nil, nil
 		},
-		FindPRForBranchFn: func(string) (*github.PullRequest, error) {
-			return &github.PullRequest{Number: 10, URL: "https://github.com/o/r/pull/10"}, nil
-		},
+		FindPRForBranchFn: openPRFinder(map[string]int{"b1": 10, "b2": 11}),
 		GetStackFn: func(int) (*github.RemoteStack, error) {
+			getCalls++
+			if getCalls != 2 {
+				return &github.RemoteStack{ID: 42, Number: 42, PullRequests: []int{10, 11}}, nil
+			}
 			return &github.RemoteStack{ID: 42, Number: 42, PullRequests: []int{10}}, nil
 		},
-		AddToStackFn: func(int, []int) (*github.RemoteStack, error) {
+		AddToStackFn: func(number int, prs []int) (*github.RemoteStack, error) {
+			appended = true
+			assert.Equal(t, 42, number)
+			assert.Equal(t, []int{11}, prs)
 			return &github.RemoteStack{ID: 42, Number: 42, PullRequests: []int{10, 11}}, nil
 		},
 	}
@@ -1853,10 +1862,18 @@ func TestSubmit_PreflightCheck_SkippedWhenStackIDSet(t *testing.T) {
 	_, _ = io.ReadAll(errR)
 
 	assert.NoError(t, err)
-	// ListStacks is called by syncStackPRs (remote sync), but NOT by the
-	// preflight check. Two syncStackPRs calls happen in submit (before and
-	// after PR creation), so expect exactly 2 ListStacks calls.
-	assert.Equal(t, 2, listStacksCallCount, "ListStacks should only be called by syncStackPRs, not by the preflight check")
+	assert.True(t, appended)
+	assert.Equal(t, 3, getCalls, "check the base, compute the append, then refresh membership")
+	saved, err := stack.Load(tmpDir)
+	require.NoError(t, err)
+	require.Len(t, saved.Stacks, 1)
+	branches := saved.Stacks[0].Branches
+	require.Len(t, branches, 2)
+	require.NotNil(t, branches[0].PullRequest)
+	require.NotNil(t, branches[1].PullRequest)
+	assert.Equal(t, 10, branches[0].PullRequest.Number)
+	assert.Equal(t, 11, branches[1].PullRequest.Number)
+	assert.True(t, branches[1].IsMerged())
 }
 
 // --- Modify + Submit integration tests ---
