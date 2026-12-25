@@ -185,7 +185,12 @@ func runRebase(cfg *config.Config, opts *rebaseOptions) error {
 		cfg.Printf("No branches to rebase")
 		return nil
 	}
-	prDetails := syncStackPRs(cfg, s)
+	remoteStack, lookupErr := fetchTrackedStack(cfg, s)
+	if lookupErr != nil && !opts.noTrunk {
+		cfg.Errorf("failed to read the stack's base on GitHub: %v", lookupErr)
+		return ErrAPIFailure
+	}
+	prDetails := syncStackPRsWithRemote(cfg, s, remoteStack)
 	ctx, err := worktree.New()
 	if err != nil {
 		cfg.Errorf("%s", err)
@@ -209,7 +214,7 @@ func runRebase(cfg *config.Config, opts *rebaseOptions) error {
 			}
 			return ErrSilent
 		}
-		if newBase, err = retargetedBase(cfg, s, remote); err != nil {
+		if newBase, err = retargetedBaseFromStack(cfg, s, remote, remoteStack); err != nil {
 			cfg.Errorf("failed to read the stack's base on GitHub: %v", err)
 			return ErrAPIFailure
 		}
@@ -412,7 +417,7 @@ func continueRebase(cfg *config.Config, gitDir string) error {
 	// branch in the remaining cascade would be treated as active and its
 	// frozen merge-queue branch would be rebased. Mirrors the syncStackPRs
 	// call in runRebase before its cascade.
-	_ = syncStackPRs(cfg, s)
+	refreshTrackedPRs(cfg, s)
 
 	// The branch that had the conflict is stored in state; fall back to
 	// looking it up by index for backwards compatibility with older state files.
@@ -654,7 +659,7 @@ func finishLegacyRebase(cfg *config.Config, gitDir string, state *rebaseState, s
 		return err
 	}
 	updateBaseSHAsWithTrunk(s, state.TrunkSHA)
-	_ = syncStackPRs(cfg, s)
+	refreshTrackedPRs(cfg, s)
 	if err := stack.Save(gitDir, sf); err != nil {
 		return handleSaveError(cfg, err)
 	}

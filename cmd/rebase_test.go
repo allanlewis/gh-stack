@@ -4056,8 +4056,19 @@ func TestRebase_BaseRetarget(t *testing.T) {
 			withIssue250Repo(t, repo.dir)
 			cfg := issue250TestConfig(t)
 			cfg.GitHubClientOverride = repo.client
+			getStack := repo.client.GetStackFn
+			gets := 0
+			repo.client.GetStackFn = func(number int) (*github.RemoteStack, error) {
+				gets++
+				return getStack(number)
+			}
+			repo.client.ListStacksFn = func() ([]github.RemoteStack, error) {
+				t.Fatal("rebasing a numbered stack should not list repository stacks")
+				return nil, nil
+			}
 
 			require.NoError(t, runRebase(cfg, &rebaseOptions{remote: "origin"}))
+			assert.Equal(t, 2, gets, "read membership before and after the rebase")
 			assertBaseRetargetHistory(t, repo)
 			top := issue250Git(t, repo.dir, "rev-parse", "top")
 			require.NoError(t, runRebase(cfg, &rebaseOptions{remote: "origin"}))
